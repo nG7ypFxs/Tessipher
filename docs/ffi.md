@@ -48,6 +48,11 @@ uv run tools/export_ffi.py --features micro-qr-detect --output-dir target/ffi-mi
 In C, use `#if QR_HAS_MICRO_QR` and `#if QR_HAS_MICRO_QR_DETECT` to test the
 numeric feature macros in the exported header.
 
+For EAN-13, EAN-8 and Codabar, export with `--features linear`. This enables
+both linear-only and automatic image reading and sets `QR_HAS_LINEAR` to 1
+in the exported header. Combine `linear,micro-qr-detect` to include Micro QR
+in automatic selection.
+
 For firmware, install the Rust target, disable the default `host` feature, and
 select a separate output directory.
 
@@ -82,11 +87,30 @@ build time (each 1–32768, default 640). Query the linked limits with `qr_memor
 | Explicit mode, sampling, and pixel budget | `qr_decode_gray_with_mode`; `qr_detector_scratch_bytes` for Fast storage |
 | Successive Model 2 frames | `qr_tracker_init`, then `qr_tracker_decode_gray_with_mode` |
 | Micro QR matrix or image | `qr_decode_micro_matrix` / `qr_decode_micro_gray`; separate `qr_micro_memory` query |
+| Linear barcode image | `qr_decode_linear_gray` with byte workspace from `qr_linear_scratch_bytes` |
+| QR or linear barcode image | `qr_decode_auto_gray` with byte workspace from `qr_auto_scratch_bytes`, plus QR core and segment storage |
 
 Static storage, arenas, and heap allocations all work. Re-query sizes after
 configuration changes. Smaller payload/segment buffers are allowed, but may
 return `QR_OUTPUT_TOO_SMALL` or `QR_SEGMENTS_TOO_SMALL`. Segment capacity must
 not exceed the queried maximum (5912 for Model 2, 16 for Micro QR).
+
+The two `linear` entry points return a `qr_symbol_result` with a format
+tag, payload length, and four corners relative to the input image. They
+select the decoded symbol nearest the image center. EAN payloads contain
+ASCII digits including the check digit. Codabar omits its start and stop
+characters. Automatic decoding uses the segment array for temporary QR
+storage. For QR-specific metadata use the dedicated QR entry point.
+
+Size automatic workspace with the same configuration, image dimensions and
+payload capacity supplied to the read call. Both readers take an explicit
+pixel-read budget (64,000,000 matches the built-in QR default).
+A budget or finder-capacity error leaves the result
+untouched and the selection incomplete. Retry with a larger limit or a
+smaller image view.
+
+The [C integration test](../tests/ffi/linear.c) shows both calls on the same
+strided EAN-8 image and automatic decoding of a QR image.
 
 ## Input and pointer contracts
 

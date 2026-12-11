@@ -6,6 +6,7 @@ Then choose the guide for your work:
 | Reader | Guide |
 | --- | --- |
 | Rust application developer | [Decode images and matrices, size buffers, and track frames](api.md) |
+| Application developer scanning products or shipping labels | [Choose linear-only or automatic reading and check sample labels](linear-barcodes.md) |
 | C or firmware developer | [Build and call the C library](ffi.md) |
 | Library contributor or release maintainer | [Develop, test, and release](development.md) |
 | Developer measuring performance | [Run and interpret benchmarks](benchmarks.md) |

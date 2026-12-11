@@ -35,15 +35,18 @@ impl Bits<'_> {
     }
 }
 
-fn emit(output: &mut [u8], len: &mut usize, b: u8) -> Result<(), Error> {
-    if *len >= output.len() {
-        return Err(Error::OutputTooSmall);
+pub(super) fn emit<const COUNT_ONLY: bool>(
+    output: &mut [u8],
+    len: &mut usize,
+    b: u8,
+) -> Result<(), Error> {
+    if !COUNT_ONLY {
+        *output.get_mut(*len).ok_or(Error::OutputTooSmall)? = b;
     }
-    output[*len] = b;
     *len += 1;
     Ok(())
 }
-fn alpha(
+fn alpha<const COUNT_ONLY: bool>(
     output: &mut [u8],
     len: &mut usize,
     ch: u8,
@@ -51,26 +54,28 @@ fn alpha(
     pending: &mut bool,
 ) -> Result<(), Error> {
     if !fnc {
-        return emit(output, len, ch);
+        return emit::<COUNT_ONLY>(output, len, ch);
     }
     if *pending {
         *pending = false;
         if ch == b'%' {
             // The first percent already emitted GS. Keep the pair's byte in
             // that segment, even when a header or segment boundary intervenes.
-            output[*len - 1] = b'%';
+            if !COUNT_ONLY {
+                output[*len - 1] = b'%';
+            }
             return Ok(());
         }
     }
     if ch == b'%' {
-        emit(output, len, 29)?;
+        emit::<COUNT_ONLY>(output, len, 29)?;
         *pending = true;
         Ok(())
     } else {
-        emit(output, len, ch)
+        emit::<COUNT_ONLY>(output, len, ch)
     }
 }
-pub(crate) fn parse(
+pub(super) fn parse<const COUNT_ONLY: bool>(
     data: &[u8],
     version: u8,
     output: &mut [u8],
@@ -116,7 +121,7 @@ pub(crate) fn parse(
             9 => Mode::Fnc1Second,
             _ => return Err(Error::UnsupportedMode),
         };
-        if r.segment_count >= segments.len() {
+        if !COUNT_ONLY && r.segment_count >= segments.len() {
             return Err(Error::SegmentsTooSmall);
         }
         let start = r.payload_len;
@@ -202,12 +207,20 @@ pub(crate) fn parse(
                                 return Err(Error::MalformedPayload);
                             }
                             if k == 3 {
-                                emit(output, &mut r.payload_len, b'0' + (v / 100) as u8)?;
+                                emit::<COUNT_ONLY>(
+                                    output,
+                                    &mut r.payload_len,
+                                    b'0' + (v / 100) as u8,
+                                )?;
                             }
                             if k >= 2 {
-                                emit(output, &mut r.payload_len, b'0' + (v / 10 % 10) as u8)?;
+                                emit::<COUNT_ONLY>(
+                                    output,
+                                    &mut r.payload_len,
+                                    b'0' + (v / 10 % 10) as u8,
+                                )?;
                             }
-                            emit(output, &mut r.payload_len, b'0' + (v % 10) as u8)?;
+                            emit::<COUNT_ONLY>(output, &mut r.payload_len, b'0' + (v % 10) as u8)?;
                             count -= k;
                         }
                     }
@@ -218,8 +231,20 @@ pub(crate) fn parse(
                             if v >= 45 * 45 {
                                 return Err(Error::MalformedPayload);
                             }
-                            alpha(output, &mut r.payload_len, ALPHA[v / 45], fnc, &mut pending)?;
-                            alpha(output, &mut r.payload_len, ALPHA[v % 45], fnc, &mut pending)?;
+                            alpha::<COUNT_ONLY>(
+                                output,
+                                &mut r.payload_len,
+                                ALPHA[v / 45],
+                                fnc,
+                                &mut pending,
+                            )?;
+                            alpha::<COUNT_ONLY>(
+                                output,
+                                &mut r.payload_len,
+                                ALPHA[v % 45],
+                                fnc,
+                                &mut pending,
+                            )?;
                             count -= 2;
                         }
                         if count == 1 {
@@ -227,13 +252,19 @@ pub(crate) fn parse(
                             if v >= 45 {
                                 return Err(Error::MalformedPayload);
                             }
-                            alpha(output, &mut r.payload_len, ALPHA[v], fnc, &mut pending)?;
+                            alpha::<COUNT_ONLY>(
+                                output,
+                                &mut r.payload_len,
+                                ALPHA[v],
+                                fnc,
+                                &mut pending,
+                            )?;
                         }
                     }
                     Mode::Byte => {
                         for _ in 0..count {
                             let b = bits.read(8)? as u8;
-                            emit(output, &mut r.payload_len, b)?;
+                            emit::<COUNT_ONLY>(output, &mut r.payload_len, b)?;
                         }
                     }
                     Mode::Kanji => {
@@ -250,20 +281,22 @@ pub(crate) fn parse(
                             {
                                 return Err(Error::MalformedPayload);
                             }
-                            emit(output, &mut r.payload_len, hi)?;
-                            emit(output, &mut r.payload_len, lo)?;
+                            emit::<COUNT_ONLY>(output, &mut r.payload_len, hi)?;
+                            emit::<COUNT_ONLY>(output, &mut r.payload_len, lo)?;
                         }
                     }
                     _ => unreachable!(),
                 }
             }
         }
-        segments[r.segment_count] = Segment {
-            mode,
-            offset: start,
-            len: r.payload_len - start,
-            eci,
-        };
+        if !COUNT_ONLY {
+            segments[r.segment_count] = Segment {
+                mode,
+                offset: start,
+                len: r.payload_len - start,
+                eci,
+            };
+        }
         r.segment_count += 1;
     }
     Ok(r)

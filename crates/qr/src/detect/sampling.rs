@@ -186,6 +186,17 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
         bin: Binary<'_, OPT>,
         set: [Finder; 3],
     ) -> Result<Option<Detection>, Error> {
+        self.candidate_with::<false, _>(bin, set, |search, h, side| {
+            search.attempt::<false>(bin, h, side)
+        })
+    }
+
+    pub(super) fn candidate_with<const AIMED: bool, T>(
+        &mut self,
+        bin: Binary<'_, OPT>,
+        set: [Finder; 3],
+        mut visit: impl FnMut(&mut Self, Homography, usize) -> Result<Option<T>, Error>,
+    ) -> Result<Option<T>, Error> {
         if self.stats.candidates >= self.max_candidates {
             return Err(Error::CandidateBudget);
         }
@@ -210,19 +221,22 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
             if !(1..=40).contains(&version) {
                 continue;
             }
-            if let Some(found) = self.version(bin, [tl, tr, bl], version as u8)? {
+            if let Some(found) =
+                self.version::<AIMED, T>(bin, [tl, tr, bl], version as u8, &mut visit)?
+            {
                 return Ok(Some(found));
             }
         }
         Ok(None)
     }
 
-    fn version(
+    fn version<const AIMED: bool, T>(
         &mut self,
         bin: Binary<'_, OPT>,
         finders: [Finder; 3],
         version: u8,
-    ) -> Result<Option<Detection>, Error> {
+        visit: &mut impl FnMut(&mut Self, Homography, usize) -> Result<Option<T>, Error>,
+    ) -> Result<Option<T>, Error> {
         let [tl, tr, bl] = finders;
         let side = version as usize * 4 + 17;
         let u = tr.p.sub(tl.p).scale(1.0 / (side as f32 - 7.0));
@@ -233,15 +247,17 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
         {
             return Ok(None);
         }
-        let anchor = side as f32 - 6.5;
-        let predicted = tl.p.add(u.add(v).scale(anchor - 3.5));
-        let aligned = if version > 1 {
-            find_alignment(bin, predicted, u, v)?
-        } else {
-            None
-        };
-        if let Some(p) = aligned {
-            if let Some(h) = homography(
+        let project = |anchor: f32, fourth: Point, is_affine: bool| {
+            if AIMED && is_affine {
+                // The three finder anchors determine this map exactly.
+                // Avoid a projective solve (and its rounding error in the
+                // center-distance comparison) when the fourth anchor agrees.
+                let origin = tl.p.sub(u.add(v).scale(3.5));
+                return Some(Homography([
+                    u.x, v.x, origin.x, u.y, v.y, origin.y, 0.0, 0.0,
+                ]));
+            }
+            homography(
                 [
                     Point { x: 3.5, y: 3.5 },
                     Point {
@@ -257,10 +273,17 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
                         y: anchor,
                     },
                 ],
-                [tl.p, tr.p, bl.p, p],
-            ) {
-                if let Some(found) = self.attempt(bin, h, side)? {
-                    return Ok(Some(found));
+                [tl.p, tr.p, bl.p, fourth],
+            )
+        };
+        let anchor = side as f32 - 6.5;
+        let predicted = tl.p.add(u.add(v).scale(anchor - 3.5));
+        if version > 1 {
+            if let Some(p) = find_alignment(bin, predicted, u, v)? {
+                if let Some(h) = project(anchor, p, p == predicted) {
+                    if let Some(found) = visit(self, h, side)? {
+                        return Ok(Some(found));
+                    }
                 }
             }
         }
@@ -281,25 +304,8 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
                     .sub(tl.p)
                     .add(tr.p.sub(tl.p).scale(dx))
                     .add(bl.p.sub(tl.p).scale(dy));
-            if let Some(h) = homography(
-                [
-                    Point { x: 3.5, y: 3.5 },
-                    Point {
-                        x: side as f32 - 3.5,
-                        y: 3.5,
-                    },
-                    Point {
-                        x: 3.5,
-                        y: side as f32 - 3.5,
-                    },
-                    Point {
-                        x: side as f32 - 3.5,
-                        y: side as f32 - 3.5,
-                    },
-                ],
-                [tl.p, tr.p, bl.p, fourth],
-            ) {
-                if let Some(found) = self.attempt(bin, h, side)? {
+            if let Some(h) = project(side as f32 - 3.5, fourth, dx == 0.0 && dy == 0.0) {
+                if let Some(found) = visit(self, h, side)? {
                     return Ok(Some(found));
                 }
             }
@@ -307,7 +313,7 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
         Ok(None)
     }
 
-    fn attempt(
+    pub(super) fn attempt<const VERIFY: bool>(
         &mut self,
         bin: Binary<'_, OPT>,
         h: Homography,
@@ -316,7 +322,7 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
         match self.sample::<false>(bin, h, side)? {
             SampleOutcome::InvalidGeometry => return Ok(None),
             SampleOutcome::Complete => {
-                if let Some(found) = self.decode_sample(bin, h, side)? {
+                if let Some(found) = self.decode_sample::<VERIFY>(bin, h, side)? {
                     return Ok(Some(found));
                 }
             }
@@ -324,7 +330,7 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
         }
         if self.strategy == SamplingStrategy::CenterThenMajority5 {
             return match self.sample::<true>(bin, h, side)? {
-                SampleOutcome::Complete => self.decode_sample(bin, h, side),
+                SampleOutcome::Complete => self.decode_sample::<VERIFY>(bin, h, side),
                 SampleOutcome::InvalidGeometry | SampleOutcome::HeaderRejected => Ok(None),
             };
         }
@@ -460,14 +466,14 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
         if !self.sample_reference::<false>(bin, h, side)? {
             return Ok(None);
         }
-        if let Some(found) = self.decode_sample(bin, h, side)? {
+        if let Some(found) = self.decode_sample::<false>(bin, h, side)? {
             return Ok(Some(found));
         }
         if self.strategy == SamplingStrategy::CenterThenMajority5 {
             if !self.sample_reference::<true>(bin, h, side)? {
                 return Ok(None);
             }
-            return self.decode_sample(bin, h, side);
+            return self.decode_sample::<false>(bin, h, side);
         }
         Ok(None)
     }
@@ -586,7 +592,7 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
         }
         Ok(true)
     }
-    fn decode_sample(
+    fn decode_sample<const VERIFY: bool>(
         &mut self,
         bin: Binary<'_, OPT>,
         h: Homography,
@@ -594,7 +600,12 @@ impl<const OPT: bool> SearchContext<'_, OPT> {
     ) -> Result<Option<Detection>, Error> {
         let corners = projection_corners(h, side);
         let m = Matrix::new(self.matrix, side).map_err(Error::Decode)?;
-        match crate::core::decode(m, self.core_scratch, self.output, self.segments) {
+        match crate::core::decode_with_capacity_check::<VERIFY>(
+            m,
+            self.core_scratch,
+            self.output,
+            self.segments,
+        ) {
             Ok(decoded) => Ok(Some(Detection {
                 decoded,
                 corners,

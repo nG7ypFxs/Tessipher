@@ -29,6 +29,8 @@ mod micro;
 mod payload;
 mod rs;
 mod tables;
+#[cfg(feature = "micro-qr-detect")]
+pub(crate) use micro::decode_micro_with_capacity_check;
 #[cfg(feature = "micro-qr")]
 pub use micro::{
     decode_micro, MicroDecoded, MicroEcLevel, MicroMatrix, MicroVersion, MICRO_MAX_MATRIX_BYTES,
@@ -278,6 +280,19 @@ fn capacity_error(error: Error) -> bool {
     )
 }
 
+// Automatic selection must rank only valid symbols. When writing overflows,
+// validate the same corrected codewords without output before keeping the error.
+// The ordinary matrix/image APIs keep their early capacity-error behavior.
+fn verify_capacity<const VERIFY: bool, T>(
+    parsed: Result<T, Error>,
+    count_only: impl FnOnce() -> Result<T, Error>,
+) -> Result<T, Error> {
+    if VERIFY && matches!(parsed, Err(Error::OutputTooSmall | Error::SegmentsTooSmall)) {
+        count_only()?;
+    }
+    parsed
+}
+
 /// Decodes one sampled matrix, retrying its transpose after a content error.
 /// Normal orientation takes priority; capacity errors are returned immediately.
 /// Input is borrowed unchanged and both orientations reuse the same scratch.
@@ -321,6 +336,15 @@ pub fn decode(
     output: &mut [u8],
     segments: &mut [Segment],
 ) -> Result<Decoded, Error> {
+    decode_with_capacity_check::<false>(matrix, scratch, output, segments)
+}
+
+pub(crate) fn decode_with_capacity_check<const VERIFY: bool>(
+    matrix: Matrix<'_>,
+    scratch: &mut [u8],
+    output: &mut [u8],
+    segments: &mut [Segment],
+) -> Result<Decoded, Error> {
     if scratch.len() < scratch_bytes(matrix.version())? {
         return Err(Error::ScratchTooSmall);
     }
@@ -329,7 +353,7 @@ pub fn decode(
         matrix,
         transposed: false,
     };
-    match decode_oriented(normal, &geometry, scratch, output, segments) {
+    match decode_oriented::<VERIFY>(normal, &geometry, scratch, output, segments) {
         Ok(decoded) => Ok(decoded),
         Err(error) if capacity_error(error) || error == Error::InvalidMatrix => Err(error),
         Err(original_error) => {
@@ -337,7 +361,7 @@ pub fn decode(
                 matrix,
                 transposed: true,
             };
-            match decode_oriented(mirrored, &geometry, scratch, output, segments) {
+            match decode_oriented::<VERIFY>(mirrored, &geometry, scratch, output, segments) {
                 Ok(decoded) => Ok(decoded),
                 Err(error) if capacity_error(error) => Err(error),
                 Err(_) => Err(original_error),
@@ -346,7 +370,7 @@ pub fn decode(
     }
 }
 
-fn decode_oriented(
+fn decode_oriented<const VERIFY: bool>(
     matrix: OrientedMatrix<'_>,
     geometry: &VersionGeometry,
     scratch: &mut [u8],
@@ -433,7 +457,11 @@ fn decode_oriented(
         data[dst..dst + count].copy_from_slice(&block[..count]);
         dst += count;
     }
-    let parsed = payload::parse(&data[..data_len], version, output, segments)?;
+    let data = &data[..data_len];
+    let parsed = payload::parse::<false>(data, version, output, segments);
+    let parsed = verify_capacity::<VERIFY, _>(parsed, || {
+        payload::parse::<true>(data, version, &mut [], &mut [])
+    })?;
     Ok(Decoded {
         version,
         ec_level,
@@ -490,7 +518,7 @@ pub fn parse_payload_info(
     if !(1..=40).contains(&version) || data.len() > MAX_DATA_CODEWORDS {
         return Err(Error::MalformedPayload);
     }
-    payload::parse(data, version, output, segments)
+    payload::parse::<false>(data, version, output, segments)
 }
 
 /// Returns combined data and ECC codewords for `version`, or 0 outside 1..=40.
@@ -771,7 +799,7 @@ mod tests {
             };
             if read_format(view).is_ok() {
                 assert_eq!(
-                    decode_oriented(
+                    decode_oriented::<false>(
                         view,
                         &VersionGeometry::new(matrix.version()),
                         &mut scratch,
@@ -823,7 +851,7 @@ mod tests {
         let mut scratch = [0; SCRATCH_BYTES];
         let mut output = [0; 32];
         let mut segments = [Segment::EMPTY; 8];
-        let normal = decode_oriented(
+        let normal = decode_oriented::<false>(
             OrientedMatrix {
                 matrix,
                 transposed: false,
@@ -833,7 +861,7 @@ mod tests {
             &mut output,
             &mut segments,
         );
-        let mirrored = decode_oriented(
+        let mirrored = decode_oriented::<false>(
             OrientedMatrix {
                 matrix,
                 transposed: true,

@@ -1,18 +1,29 @@
 #![cfg(feature = "linear")]
 
-use tessipher::{linear, Config, GrayImage};
+use tessipher::{auto, core, linear, Config, GrayImage, Segment};
 
 const JAN: &[u8] =
     b"10100010110100111001100100100110100001001110101010100111010100001000100100100011101001011100101";
 const EAN8: &[u8] = b"1010001011010111101111010110111010101001110111001010001001011100101";
 
-fn check_reader(pixels: &[u8], width: usize, height: usize, expected: &[u8]) {
+fn check_readers(pixels: &[u8], width: usize, height: usize, expected: &[u8]) {
     let config = Config::<536, 536>::default();
     let image = GrayImage::new(pixels, width, height, width).unwrap();
     let mut output = [0; 16];
-    let mut scratch = vec![0; linear::scratch_bytes(width, height).unwrap()];
+    let mut scratch = vec![0; auto::scratch_bytes(&config, width, height, output.len()).unwrap()];
     let linear = linear::decode(image, &config, &mut scratch, &mut output).unwrap();
     assert_eq!(&output[..linear.payload_len], expected);
+    output.fill(0);
+    let automatic = auto::decode(
+        image,
+        &config,
+        &mut scratch,
+        &mut [0; core::SCRATCH_BYTES],
+        &mut output,
+        &mut [Segment::EMPTY; 4],
+    )
+    .unwrap();
+    assert_eq!(&output[..automatic.payload_len], expected);
 }
 
 #[test]
@@ -34,7 +45,7 @@ fn jan_crossing_a_global_threshold_in_the_middle_of_the_symbol() {
                     *pixel = if bar { ink } else { paper };
                 }
             }
-            check_reader(&pixels, width, height, b"4901234567894");
+            check_readers(&pixels, width, height, b"4901234567894");
         }
     }
 }
@@ -64,11 +75,11 @@ fn centered_shaded_jan_wins_over_an_adjacent_high_contrast_ean8() {
                 row[425..428].fill(200);
             }
         }
-        check_reader(&pixels, width, height, b"4901234567894");
+        check_readers(&pixels, width, height, b"4901234567894");
         for row in pixels.chunks_exact_mut(width) {
             row.reverse();
         }
-        check_reader(&pixels, width, height, b"4901234567894");
+        check_readers(&pixels, width, height, b"4901234567894");
     }
 }
 
@@ -118,7 +129,7 @@ fn check_shaded_pair(
                 ((if bar { ink } else { paper }) + ramp + local) as u8;
         }
     }
-    check_reader(&cropped(&pixels), crop.len(), height, b"4901234567894");
+    check_readers(&cropped(&pixels), crop.len(), height, b"4901234567894");
     for row in pixels.chunks_exact_mut(width).skip(1).take(30) {
         row[..153].fill(255);
         for (i, &bit) in EAN8.iter().enumerate() {
@@ -128,11 +139,11 @@ fn check_shaded_pair(
         }
     }
     let mut mixed = cropped(&pixels);
-    check_reader(&mixed, crop.len(), height, b"4901234567894");
+    check_readers(&mixed, crop.len(), height, b"4901234567894");
     for row in mixed.chunks_exact_mut(crop.len()) {
         row.reverse();
     }
-    check_reader(&mixed, crop.len(), height, b"4901234567894");
+    check_readers(&mixed, crop.len(), height, b"4901234567894");
 }
 
 #[test]
@@ -156,11 +167,11 @@ fn a_slanted_jan_remains_nearest_across_a_lighting_gradient() {
             pixels[index(x)] = ((if bar { 115 } else { 180 }) + ramp + stripe) as u8;
         }
     }
-    check_reader(&pixels, width, height, b"4901234567894");
+    check_readers(&pixels, width, height, b"4901234567894");
     let rotated: Vec<_> = (0..width)
         .flat_map(|x| pixels[x..].iter().step_by(width).rev().copied())
         .collect();
-    check_reader(&rotated, height, width, b"4901234567894");
+    check_readers(&rotated, height, width, b"4901234567894");
 }
 
 #[test]
@@ -208,6 +219,6 @@ fn blurred_codabar_on_a_dim_label_with_a_bright_border() {
                 *p = gray(smooth);
             }
         }
-        check_reader(&pixels, width, 61, b"012589");
+        check_readers(&pixels, width, 61, b"012589");
     }
 }

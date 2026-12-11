@@ -204,6 +204,7 @@ fn stride_payload_and_scratch_boundaries_are_respected() {
 
 #[test]
 fn product_label_with_local_contrast_on_a_different_background() {
+    use tessipher::{auto, Segment};
     let (w, h) = (320, 160);
     let config = Config::<320, 160>::default();
     // Both light and dark surroundings can hide all the bars on a scanline
@@ -220,8 +221,22 @@ fn product_label_with_local_contrast_on_a_different_background() {
         }
         let image = GrayImage::new(&pixels, w, h, w).unwrap();
         let mut payload = [0; 13];
-        let mut scratch = vec![0; linear::scratch_bytes(w, h).unwrap()];
+        let mut scratch = vec![0; auto::scratch_bytes(&config, w, h, payload.len()).unwrap()];
         let found = linear::decode(image, &config, &mut scratch, &mut payload).unwrap();
         assert_eq!((found.format, payload), (Format::Ean13, *b"4006381333931"));
+        payload.fill(0);
+        let found = auto::decode(
+            image,
+            &config,
+            &mut scratch,
+            &mut [0; core::SCRATCH_BYTES],
+            &mut payload,
+            &mut [Segment::EMPTY; 8],
+        )
+        .unwrap();
+        assert_eq!(
+            (found.format, payload),
+            (auto::Format::Ean13, *b"4006381333931")
+        );
     }
 }

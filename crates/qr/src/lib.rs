@@ -5,7 +5,7 @@
 //! through the `detect` feature. Disable default features for matrix-only
 //! builds; enable `micro-qr` for Micro QR matrix decoding and
 //! `micro-qr-detect` for Micro QR image detection. The `linear` feature adds
-//! linear barcode reading on Gray8 images.
+//! linear barcode reading and automatic QR/linear selection on Gray8 images.
 //!
 //! The package and Rust library are both named `tessipher`, so applications can
 //! write `use tessipher::core::Matrix;`.
@@ -40,6 +40,8 @@
 #![no_std]
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "linear")]
+pub mod auto;
 pub mod core;
 #[cfg(feature = "detect")]
 pub mod detect;

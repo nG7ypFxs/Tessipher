@@ -1,6 +1,6 @@
 #![cfg(feature = "linear")]
 
-use tessipher::{detect::Point, linear, Config, GrayImage};
+use tessipher::{auto, core::SCRATCH_BYTES, detect::Point, linear, Config, GrayImage, Segment};
 
 const SIDE: usize = 240;
 // The first symbol is EAN-8 96385074. The second is EAN-13 4901234567894.
@@ -12,7 +12,9 @@ const EAN13: &[u8] =
 fn adjacent_symbols_keep_their_own_extents_when_aiming() {
     let config = Config::<SIDE, SIDE>::default();
     let mut output = [0; 13];
-    let mut scratch = vec![0; linear::scratch_bytes(SIDE, SIDE).unwrap()];
+    let mut scratch = vec![0; auto::scratch_bytes(&config, SIDE, SIDE, output.len()).unwrap()];
+    let mut core = [0; SCRATCH_BYTES];
+    let mut segments = [Segment::EMPTY; 4];
     // Both gaps are smaller than the height crossed by a ±15° scanline.
     for (transpose, y8, y13) in [
         (false, 44, 114),
@@ -40,16 +42,28 @@ fn adjacent_symbols_keep_their_own_extents_when_aiming() {
         let linear = linear::decode(image, &config, &mut scratch, &mut output).unwrap();
         assert_eq!(linear.format, linear::Format::Ean13);
         assert_eq!(&output[..linear.payload_len], b"4901234567894");
-        let corners = linear.corners;
-        let heights = corners.map(|p: Point| if transpose { p.x } else { p.y });
-        let top = y13 as f32 + 0.5;
-        let bottom = top + 45.0;
-        assert!(
-            heights
-                .iter()
-                .all(|&v| (v - top).abs() <= 1.0 || (v - bottom).abs() <= 1.0),
-            "{corners:?}"
-        );
-        assert!((heights.iter().sum::<f32>() / 4.0 - (top + bottom) / 2.0).abs() <= 1.0);
+        let automatic = auto::decode(
+            image,
+            &config,
+            &mut scratch,
+            &mut core,
+            &mut output,
+            &mut segments,
+        )
+        .unwrap();
+        assert_eq!(automatic.format, auto::Format::Ean13);
+        assert_eq!(&output[..automatic.payload_len], b"4901234567894");
+        for corners in [linear.corners, automatic.corners] {
+            let heights = corners.map(|p: Point| if transpose { p.x } else { p.y });
+            let top = y13 as f32 + 0.5;
+            let bottom = top + 45.0;
+            assert!(
+                heights
+                    .iter()
+                    .all(|&v| (v - top).abs() <= 1.0 || (v - bottom).abs() <= 1.0),
+                "{corners:?}"
+            );
+            assert!((heights.iter().sum::<f32>() / 4.0 - (top + bottom) / 2.0).abs() <= 1.0);
+        }
     }
 }

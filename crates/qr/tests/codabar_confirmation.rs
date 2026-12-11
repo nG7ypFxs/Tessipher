@@ -1,6 +1,6 @@
 #![cfg(feature = "linear")]
 
-use tessipher::{detect::Config, linear, GrayImage};
+use tessipher::{auto, core, detect::Config, linear, GrayImage};
 
 fn tracking_row(digits: &[u8]) -> Vec<u8> {
     // A start/stop and the ten digit masks in printed order, narrow:wide = 2:6.
@@ -46,19 +46,46 @@ fn a_single_damaged_row_cannot_change_a_digit_or_end_the_number_early() {
         let d = linear::decode(image, &config, &mut scratch, &mut payload).unwrap();
         assert_eq!(d.format, linear::Format::Codabar);
         assert_eq!(&payload[..d.payload_len], TRACKING);
+        let mut scratch = vec![0; auto::scratch_bytes(&config, width, 96, payload.len()).unwrap()];
+        let d = auto::decode(
+            image,
+            &config,
+            &mut scratch,
+            &mut [0; core::SCRATCH_BYTES],
+            &mut payload,
+            &mut [core::Segment::EMPTY; 16],
+        )
+        .unwrap();
+        assert_eq!(d.format, auto::Format::Codabar);
+        assert_eq!(&payload[..d.payload_len], TRACKING);
     }
 }
 
-fn check_reader(pixels: &[u8], width: usize, height: usize, expected: Option<&[u8]>) {
+fn check_both(pixels: &[u8], width: usize, height: usize, expected: Option<&[u8]>) {
     let image = GrayImage::new(pixels, width, height, width).unwrap();
     let config = Config::<2048, 1024>::default();
     let mut payload = [0; 16];
-    let mut scratch = vec![0; linear::scratch_bytes(width, height).unwrap()];
-    let result = linear::decode(image, &config, &mut scratch, &mut payload);
-    assert_eq!(
-        result.map(|found| &payload[..found.payload_len]),
-        expected.ok_or(tessipher::detect::Error::NotFound)
-    );
+    let mut scratch = vec![0; auto::scratch_bytes(&config, width, height, payload.len()).unwrap()];
+    for automatic in [false, true] {
+        let result = if automatic {
+            auto::decode(
+                image,
+                &config,
+                &mut scratch,
+                &mut [0; core::SCRATCH_BYTES],
+                &mut payload,
+                &mut [core::Segment::EMPTY; 8],
+            )
+            .map(|found| found.payload_len)
+        } else {
+            linear::decode(image, &config, &mut scratch, &mut payload)
+                .map(|found| found.payload_len)
+        };
+        assert_eq!(
+            result.map(|len| &payload[..len]),
+            expected.ok_or(tessipher::detect::Error::NotFound)
+        );
+    }
 }
 
 #[test]
@@ -81,7 +108,7 @@ fn upsampling_a_single_damaged_codabar_row_does_not_confirm_it() {
             let start = y * width + margin;
             pixels[start..start + row.len()].copy_from_slice(row);
         }
-        check_reader(&pixels, width, height, Some(b"486290651711"));
+        check_both(&pixels, width, height, Some(b"486290651711"));
     }
 }
 
@@ -98,7 +125,7 @@ fn a_stop_like_pattern_inside_codabar_requires_a_full_quiet_zone() {
         let start = y * width + 40;
         pixels[start..start + row.len()].copy_from_slice(&row);
     }
-    check_reader(&pixels, width, height, None);
+    check_both(&pixels, width, height, None);
 }
 
 #[test]
@@ -114,7 +141,7 @@ fn ean_observations_must_agree_even_if_both_checksums_are_valid() {
             pixels[x..x + 2].fill(if black { 0 } else { 255 });
         }
     }
-    check_reader(&pixels, width, height, Some(b"4901234567894"));
+    check_both(&pixels, width, height, Some(b"4901234567894"));
 }
 
 fn check_ean_rows(normal: &[u8], changed: &[u8], expected: Option<&[u8]>) {
@@ -125,11 +152,11 @@ fn check_ean_rows(normal: &[u8], changed: &[u8], expected: Option<&[u8]>) {
         let start = y * width + 40;
         pixels[start..start + normal.len()].copy_from_slice(if y == 64 { changed } else { normal });
     }
-    check_reader(&pixels, width, height, expected);
+    check_both(&pixels, width, height, expected);
     for row in pixels.chunks_exact_mut(width) {
         row.reverse();
     }
-    check_reader(&pixels, width, height, expected);
+    check_both(&pixels, width, height, expected);
 }
 
 fn render_runs(runs: &[u8]) -> Vec<u8> {

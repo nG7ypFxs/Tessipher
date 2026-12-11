@@ -288,7 +288,12 @@ fn cross_check_pixels(
     }
     Ok(Some((center_high as f32 - r[2] as f32 * 0.5, module)))
 }
-fn add_finder(storage: &mut [u8], count: &mut usize, cap: usize, f: Finder) -> bool {
+fn add_finder<const AIMED: bool>(
+    storage: &mut [u8],
+    count: &mut usize,
+    cap: usize,
+    f: Finder,
+) -> bool {
     for i in 0..*count {
         let old = read_finder(storage, i);
         if old.p.sub(f.p).norm() < old.pitch_x.max(old.pitch_y).max(f.pitch_x.max(f.pitch_y)) * 2.0
@@ -301,7 +306,14 @@ fn add_finder(storage: &mut [u8], count: &mut usize, cap: usize, f: Finder) -> b
                 storage,
                 i,
                 Finder {
-                    p: old.p.scale(weight).add(f.p).scale(1.0 / divisor),
+                    // Incremental means preserve repeated identical pixel centers
+                    // exactly. Aimed search uses that precision to terminate on
+                    // a centered symbol; legacy readers retain their rounding.
+                    p: if AIMED {
+                        old.p.add(f.p.sub(old.p).scale(1.0 / divisor))
+                    } else {
+                        old.p.scale(weight).add(f.p).scale(1.0 / divisor)
+                    },
                     pitch_x: (old.pitch_x * weight + f.pitch_x) / divisor,
                     pitch_y: (old.pitch_y * weight + f.pitch_y) / divisor,
                     hits: old.hits + 1,
@@ -334,10 +346,21 @@ pub(super) fn scan<const OPT: bool>(
     stats: &mut Stats,
     columns: Option<&mut [u8]>,
 ) -> Result<(usize, bool), Error> {
+    scan_finders::<OPT, false>(bin, storage, cap, step, stats, columns)
+}
+
+pub(super) fn scan_finders<const OPT: bool, const AIMED: bool>(
+    bin: Binary<'_, OPT>,
+    storage: &mut [u8],
+    cap: usize,
+    step: usize,
+    stats: &mut Stats,
+    columns: Option<&mut [u8]>,
+) -> Result<(usize, bool), Error> {
     if OPT && !bin.local {
         // Keep thresholding and the sequential read counter in the scan loop;
         // only cross-checks need the shared counter and general pixel accessor.
-        return scan_global_register(bin, storage, cap, step, stats);
+        return scan_global_register::<OPT, AIMED>(bin, storage, cap, step, stats);
     }
     // Preserve these five rows during irregular cross-check/geometry access.
     // Only the continuous horizontal scan prefetches; other misses read directly.
@@ -394,7 +417,7 @@ pub(super) fn scan<const OPT: bool>(
                                     hits: 1,
                                 };
                                 if observation_pattern(bin, f)?
-                                    && !add_finder(storage, &mut count, cap, f)
+                                    && !add_finder::<AIMED>(storage, &mut count, cap, f)
                                 {
                                     overflow = true;
                                 }
@@ -455,7 +478,7 @@ fn global_mask4(pixels: &[u8], threshold: u8) -> u8 {
     } & high;
     (mask.wrapping_mul(0x0020_4081) >> 28) as u8
 }
-fn scan_global_register<const OPT: bool>(
+fn scan_global_register<const OPT: bool, const AIMED: bool>(
     bin: Binary<'_, OPT>,
     storage: &mut [u8],
     cap: usize,
@@ -555,7 +578,7 @@ fn scan_global_register<const OPT: bool>(
                                     hits: 1,
                                 };
                                 if observation_pattern_global(bin, f)?
-                                    && !add_finder(storage, &mut count, cap, f)
+                                    && !add_finder::<AIMED>(storage, &mut count, cap, f)
                                 {
                                     overflow = true;
                                 }

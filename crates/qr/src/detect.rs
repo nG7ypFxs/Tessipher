@@ -132,6 +132,11 @@ impl<'a> GrayImage<'a> {
             .ok_or(Error::InvalidImage)?;
         Self::new(&self.data[start..], rect.width, rect.height, self.stride)
     }
+    #[cfg(feature = "linear")]
+    pub(crate) fn row(self, y: usize) -> &'a [u8] {
+        let start = y * self.stride;
+        &self.data[start..start + self.width]
+    }
     fn at(self, x: usize, y: usize) -> u8 {
         self.data[y * self.stride + x]
     }

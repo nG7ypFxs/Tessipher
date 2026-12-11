@@ -4,7 +4,8 @@
 //! image-detection module scans a borrowed Gray8 region and is enabled by default
 //! through the `detect` feature. Disable default features for matrix-only
 //! builds; enable `micro-qr` for Micro QR matrix decoding and
-//! `micro-qr-detect` for Micro QR image detection.
+//! `micro-qr-detect` for Micro QR image detection. The `linear` feature adds
+//! linear barcode reading on Gray8 images.
 //!
 //! The package and Rust library are both named `tessipher`, so applications can
 //! write `use tessipher::core::Matrix;`.
@@ -42,6 +43,8 @@
 pub mod core;
 #[cfg(feature = "detect")]
 pub mod detect;
+#[cfg(feature = "linear")]
+pub mod linear;
 
 pub use core::{decode as decode_matrix, Decoded, Matrix, Segment};
 #[cfg(feature = "micro-qr")]

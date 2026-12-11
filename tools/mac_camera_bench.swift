@@ -75,6 +75,12 @@ private struct Options {
             }
             index += 1
         }
+        if outputPath == nil && fixturePath == nil {
+            // The app lives in <target>/mac-camera-bench/. Finder launches
+            // must not depend on arguments or the current working directory.
+            outputPath = Bundle.main.bundleURL.deletingLastPathComponent()
+                .deletingLastPathComponent().appendingPathComponent("camera.json").path
+        }
         guard durationSeconds > 0, durationSeconds.isFinite else {
             throw BenchError.usage("--duration-seconds must be finite and greater than zero")
         }
@@ -115,7 +121,7 @@ private struct Options {
       --max-pixel-reads N    per-call decoder budget (default: 64000000)
       --camera-index N       discovered camera index (default: 0)
       --expected-payload S   optional UTF-8 payload comparison
-      --output PATH          also write the metrics JSON to PATH
+      --output PATH          metrics JSON path (live default: <target>/camera.json)
       --fixture PATH         run a headless PGM fixture instead of opening a camera
       --help                 show this help
 
@@ -467,7 +473,6 @@ private final class MeasurementRunner {
     private let contexts: [DecoderContext]
     private let preparer: Gray8Preparer
     private(set) var active = false
-    private(set) var finalJSON: Data?
     private var completionReason = "not_started"
     private var runStartedNanoseconds: UInt64 = 0
     private var measuredStartedNanoseconds: UInt64?
@@ -491,10 +496,11 @@ private final class MeasurementRunner {
     private var preparationMicroseconds: [Double] = []
     private var cameraName: String?
     private var cameraPosition: String?
-    private(set) var onFinished: ((Data) -> Void)?
+    private let onFinished: (Result<Void, Error>) -> Void
 
-    init(options: Options) throws {
+    init(options: Options, onFinished: @escaping (Result<Void, Error>) -> Void) throws {
         self.options = options
+        self.onFinished = onFinished
         var configuration = qr_config()
         guard qr_default_config(&configuration) == 0 else {
             throw BenchError.ffi("qr_default_config failed")
@@ -521,10 +527,6 @@ private final class MeasurementRunner {
         preparer = Gray8Preparer(targetWidth: options.width, targetHeight: options.height)
     }
 
-    func setCompletion(_ completion: @escaping (Data) -> Void) {
-        onFinished = completion
-    }
-
     func setCameraMetadata(name: String, position: String) {
         cameraName = name
         cameraPosition = position
@@ -539,7 +541,6 @@ private final class MeasurementRunner {
             context.reset()
         }
         active = true
-        finalJSON = nil
         completionReason = "running"
         runStartedNanoseconds = DispatchTime.now().uptimeNanoseconds
         measuredStartedNanoseconds = nil
@@ -698,9 +699,9 @@ private final class MeasurementRunner {
         guard active else { return }
         active = false
         completionReason = reason
-        let report = makeReport()
-        finalJSON = report
-        onFinished?(report)
+        // Termination waits for the capture queue, but may never dispatch another UI update.
+        let result = Result { try writeReport(makeReport(), outputPath: options.outputPath) }
+        onFinished(result)
     }
 
     private func makeReport() -> Data {
@@ -914,17 +915,20 @@ private func readPGM(_ path: String) throws -> PGMImage {
 }
 
 private func writeReport(_ data: Data, outputPath: String?) throws {
+    defer {
+        FileHandle.standardOutput.write(data)
+        FileHandle.standardOutput.write(Data("\n".utf8))
+    }
     if let outputPath {
         try data.write(to: URL(fileURLWithPath: outputPath), options: .atomic)
     }
-    FileHandle.standardOutput.write(data)
-    FileHandle.standardOutput.write(Data("\n".utf8))
 }
 
 private func runFixture(_ options: Options) throws {
     guard let fixturePath = options.fixturePath else { throw BenchError.fixture("fixture path is missing") }
     let image = try readPGM(fixturePath)
-    let runner = try MeasurementRunner(options: options)
+    var reportResult: Result<Void, Error>?
+    let runner = try MeasurementRunner(options: options) { reportResult = $0 }
     runner.begin()
     image.pixels.withUnsafeBufferPointer { pixels in
         while runner.active {
@@ -937,13 +941,20 @@ private func runFixture(_ options: Options) throws {
                 pixelFormat: "PGM-gray8")
         }
     }
-    guard let report = runner.finalJSON else { throw BenchError.fixture("fixture produced no report") }
-    try writeReport(report, outputPath: options.outputPath)
+    guard let result = reportResult else { throw BenchError.fixture("fixture produced no report") }
+    try result.get()
 }
 
 private final class PreviewView: NSView {
     var previewLayer: AVCaptureVideoPreviewLayer? {
-        didSet { oldValue?.removeFromSuperlayer(); if let previewLayer { layer?.addSublayer(previewLayer) } }
+        didSet {
+            oldValue?.removeFromSuperlayer()
+            if let previewLayer {
+                // Capture setup may finish after the view's initial layout.
+                previewLayer.frame = bounds
+                layer?.addSublayer(previewLayer)
+            }
+        }
     }
 
     override func layout() {
@@ -978,11 +989,9 @@ private final class CameraAppDelegate: NSObject, NSApplicationDelegate, AVCaptur
     func applicationDidFinishLaunching(_ notification: Notification) {
         do {
             buildWindow()
-            let createdRunner = try MeasurementRunner(options: options)
-            createdRunner.setCompletion { [weak self] report in
-                DispatchQueue.main.async { [weak self] in self?.measurementFinished(report) }
+            runner = try MeasurementRunner(options: options) { [weak self] result in
+                DispatchQueue.main.async { [weak self] in self?.measurementFinished(result) }
             }
-            runner = createdRunner
             requestCameraAndStart()
         } catch {
             showFailure(error.localizedDescription)
@@ -1236,7 +1245,7 @@ private final class CameraAppDelegate: NSObject, NSApplicationDelegate, AVCaptur
         if window?.isVisible == true { alert.beginSheetModal(for: window!) }
     }
 
-    private func measurementFinished(_ report: Data) {
+    private func measurementFinished(_ result: Result<Void, Error>) {
         captureQueue.async { [weak self] in
             guard let self else { return }
             self.timeoutWorkItem?.cancel()
@@ -1245,11 +1254,16 @@ private final class CameraAppDelegate: NSObject, NSApplicationDelegate, AVCaptur
         }
         startButton?.isEnabled = true
         stopButton?.isEnabled = false
-        statusField?.stringValue = "Measurement complete. JSON metrics were printed (and saved if --output was supplied)."
-        do {
-            try writeReport(report, outputPath: options.outputPath)
-        } catch {
-            showFailure("Measurement completed, but the JSON report could not be written: \(error)")
+        statusField?.stringValue = "Measurement complete; camera stopped. Press Start measurement to restart."
+        switch result {
+        case .success:
+            if let outputPath = options.outputPath {
+                statusField?.stringValue = "Saved \(URL(fileURLWithPath: outputPath).lastPathComponent); camera stopped. Press Start measurement to restart."
+                statusField?.toolTip = outputPath
+            }
+        case .failure(let error):
+            statusField?.stringValue = "Report save failed. JSON was printed to stdout. Press Start measurement to retry."
+            statusField?.toolTip = error.localizedDescription
         }
     }
 

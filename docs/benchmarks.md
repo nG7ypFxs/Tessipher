@@ -77,6 +77,9 @@ harness check. Reports compare stateless/tracked Center and
 CenterThenMajority5 on the same frames. Decoder latency excludes image
 preparation; success fraction is not recognition accuracy. Payload matching
 requires `--expected-payload`. Frames and payloads are not saved.
+Live runs save metrics to `<target>/camera.json` by default, including when
+opening the built app directly. Each measurement replaces that report;
+`--output` selects a different path.
 Host and QEMU results do not establish real-camera accuracy, MCU timing, or stack usage.
 
 ## Recorded README comparison

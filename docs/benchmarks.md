@@ -79,27 +79,76 @@ preparation; success fraction is not recognition accuracy. Payload matching
 requires `--expected-payload`. Frames and payloads are not saved.
 Host and QEMU results do not establish real-camera accuracy, MCU timing, or stack usage.
 
-## Recorded README comparison
+## Compare Cortex-M guests in QEMU
 
-The [README table](../README.md#performance) describes a **2026-10-16 development
-working tree**, not a release or the current revision. It used macOS arm64,
-release builds, Center sampling, 100 calls, 10 warmups, and the default corpus
-and pixel budget above. No concurrent builds/tests ran during timing.
+[`tools/cortex_bench.py`](../tools/cortex_bench.py) runs the same 12 positive
+images and three negatives on Cortex-M3 (`mps2-an385`) and Cortex-M33 with
+single-precision FPU (`mps2-an505`). It compares Tessipher Direct/Fast with
+Center sampling, quirc 1.2 in both its default double and supported float
+configurations, and ZXing-C++ 3.1.1. Dependency commits match the native harness.
 
-Common-nine p50 geometric means were Direct 160.2 µs, Fast 72.5 µs, quirc
-607.3 µs, and ZXing-C++ 100.5 µs. Both Tessipher modes and ZXing decoded 12/12;
-quirc decoded 9/12, failing V32, V40, and lighting. Excluding input, accounted
-memory peaks were respectively 20.50, 95.70, 334.45, and 437.33 KiB. Tessipher
-made zero internal heap allocations. None returned a false positive on the
-three negatives, but Tessipher exhausted its candidate budget on noise, so
-that search was incomplete.
+Use the ARM GNU toolchain and hosttools from
+[Zephyr SDK 1.0.1](https://github.com/zephyrproject-rtos/sdk-ng/releases/tag/v1.0.1).
+Verify the downloaded archives against the release's `sha256.sum`, then extract
+`hosttools_<host>.tar.xz` and `toolchain_gnu_<host>_arm-zephyr-eabi.tar.xz`
+into the same directory. This runner expects `arm-zephyr-eabi/bin/` and
+`opt/qemu/bin/` beneath that directory. It uses the SDK's single-threaded
+libstdc++ and picolibc; Zephyr itself is not required.
 
-Original reports were local files under `target/lighting-pursuit/` and are not
-distributed. The measured binaries' SHA-256 values were:
+Prepare the pinned comparison sources with the native harness, or clone them
+and check out the commits in `tools/decoder_bench.py` into
+`target/decoder-bench-sources/{quirc,zxing-cpp}`. Both must be clean Git checkouts.
+Install CMake 3.31.6 and Ninja 1.11.1.4, then run:
 
-- Latency: `24791dd6ab7c571d981e2f27bb4194dbe26bf42cd6fc2e57bf6f6cdab3e49b81`.
-- Memory: `0be23bfc951da998635e2b9393e533a5c50412860e2365f5d96e99bde9cc2065`.
+```sh
+rustup target add thumbv7m-none-eabi thumbv8m.main-none-eabihf
+python3 tools/cortex_bench.py --sdk-dir /path/to/extracted-sdk \
+  --cmake /path/to/cmake --ninja /path/to/ninja \
+  --out-dir target/cortex-bench/results --samples 3 --warmup 1
+python3 -m unittest discover -s tools -p test_cortex_bench.py
+```
 
-A new checkout can rerun the standard corpus, but should not expect identical
-historical timings. For a new public claim, retain its date, source snapshot,
-settings, limitations, and report or binary hashes here.
+Use `--target m3` or `--target m33-fpu` for one guest, and repeat `--case NAME`
+to select fixtures. Each quirc configuration has its own executable; Tessipher
+and ZXing are sampled in both, with those samples combined for the summary.
+The JSON report retains individual samples, validation outcomes, corpus and
+binary hashes, tool versions, build flags, and reproduction commands.
+Each invocation prints its own artifact directory under `--out-dir`. It holds
+the generated corpus, guest binaries, linker maps, compilation commands, and
+raw guest logs, including partial output if QEMU times out.
+After all selected targets finish, the runner saves a report in that directory
+and atomically publishes a copy at `<out-dir>/report.json`. Its
+`artifact_directory` field names the run relative to `--out-dir`.
+A retry or concurrent run keeps its own artifacts. The last successful
+publication updates the top-level report.
+
+The guests disable interrupts and calibrate a CMSDK timer against 10,000 `nop`
+instructions. QEMU runs with fixed `-icount shift=0,align=off,sleep=off`.
+At this setting each guest instruction advances virtual time by one ns;
+timer reads quantize measurements to 40 instructions on M3 and 50 on M33.
+The interval includes timer-read overhead. These are **instruction-derived
+virtual times, not hardware latency or cycle counts**. QEMU does not model
+instruction timings or memory wait states faithfully enough to infer MCU speed.
+See [QEMU's instruction-counting explanation](https://www.qemu.org/docs/master/devel/tcg-icount.html).
+
+Input loading, scratch allocation, warmups, validation, and output are outside
+measurement. Internal allocations, quirc's input copy and flip retry, and
+ZXing's normal detection retries remain inside. Tessipher uses the native
+harness's 64,000,000 pixel budget, recommended scratch, 7089 payload bytes, and
+64 segments. ZXing uses the same image API options as the native comparison;
+only its QR-family readers are built. quirc's float build enables
+`QUIRC_FLOAT_TYPE=float` and `QUIRC_USE_TGMATH` without patching upstream.
+
+Each guest reserves 16 MiB of addressable RAM and a 512 KiB stack to accommodate
+all libraries and the synthetic corpus. These reservations are not measured
+memory requirements and do not establish fit on a small MCU. Timing summaries
+use the geometric mean of per-image p50 only over positive images that every
+configuration decodes correctly in every measured call. In version 2 reports,
+a search that reaches a work limit sets `budget_exhausted` to true and
+`correct` to false. Each decoder's summary lists the affected negative images
+in `budget_exhausted_negative_images`. In version 1 reports, a negative image
+could be marked correct when Tessipher reached a work limit.
+
+Retain the report and source snapshot when publishing a comparison. Include its
+date, toolchain, settings, input and binary hashes, and measurement limitations
+alongside the published results.

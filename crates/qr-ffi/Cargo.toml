@@ -17,6 +17,7 @@ crate-type = ["rlib", "staticlib"]
 [features]
 default = ["host"]
 host = []
+linear = ["tessipher/linear"]
 micro-qr = ["tessipher/micro-qr"]
 micro-qr-detect = ["micro-qr", "tessipher/micro-qr-detect"]
 

@@ -20,7 +20,7 @@ jobs:
         run: python3 -m unittest discover -s tools -p test_changelog.py
         env:
           GIT_CLIFF: ${{ runner.temp }}/git-cliff/bin/git-cliff
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.10"
           cache-dependency-glob: "tools/*.py"
@@ -37,7 +37,7 @@ jobs:
         with:
           toolchain: ${{ matrix.rust }}
           components: rustfmt, clippy
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.10"
           cache-dependency-glob: "tools/*.py"
@@ -95,7 +95,7 @@ jobs:
         with:
           toolchain: stable
           targets: thumbv7m-none-eabi
-      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           version: "0.10.10"
           cache-dependency-glob: "tools/*.py"

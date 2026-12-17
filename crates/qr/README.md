@@ -24,6 +24,7 @@ Before the first registry publication, use the checkout dependency.
 | `detect` (default) | Model 2 Gray8 image detection |
 | `micro-qr` | Micro QR M1–M4 matrix decoding |
 | `micro-qr-detect` | Micro QR Gray8 detection; enables `detect` and `micro-qr` |
+| `linear` | EAN-13, EAN-8 and Codabar (NW-7) Gray8 detection |
 
 Use `default-features = false` for matrix-only builds. Image detection returns
 at most one symbol; output is bytes without character-set conversion.

@@ -1,6 +1,6 @@
 # Tessipher
 
-An allocation-free QR reader for embedded Rust and C. The Rust runtime is
+An allocation-free QR reader for embedded Rust and C, with optional linear barcode reading in Rust. The Rust runtime is
 `no_std` with no external dependencies. Decode sampled module matrices or find
 one symbol in a borrowed Gray8 image, using buffers supplied by your application.
 Requires Rust 1.85 or later.
@@ -56,11 +56,15 @@ Byte, Kanji, ECI, FNC1, and Structured Append modes. Micro QR M1–M4 is optiona
 | `detect` (default) | Model 2 Gray8 image detection |
 | `micro-qr` | Micro QR matrix decoding |
 | `micro-qr-detect` | Micro QR image detection; enables `detect` and `micro-qr` |
+| `linear` | EAN-13, EAN-8 and Codabar (NW-7) image detection |
 
 Use `default-features = false` for matrix-only builds. Output is bytes:
 Byte mode stays raw and Kanji mode returns Shift_JIS. Text conversion,
 Structured Append reassembly, camera capture, and image-file loading belong
 to the application. Image detection returns at most one symbol.
+
+With `linear` enabled in this checkout, use `linear::decode` to read products
+and shipping labels. Aim at the intended symbol when several are visible.
 
 ## Guides
 

@@ -81,6 +81,7 @@ jobs:
       - run: cargo build -p tessipher --no-default-features --target thumbv6m-none-eabi --release --locked
       - run: cargo build -p tessipher --no-default-features --features micro-qr --target thumbv6m-none-eabi --release --locked
       - run: cargo build -p tessipher --features micro-qr-detect --target thumbv6m-none-eabi --release --locked
+      - run: cargo build -p tessipher --no-default-features --features linear --target thumbv6m-none-eabi --release --locked
       - run: cargo build -p tessipher-ffi --no-default-features --target thumbv7em-none-eabi --release --locked
       - run: cargo build -p tessipher-ffi --no-default-features --features micro-qr --target thumbv7em-none-eabi --release --locked
       - run: cargo build -p tessipher-ffi --no-default-features --features micro-qr-detect --target thumbv7em-none-eabi --release --locked

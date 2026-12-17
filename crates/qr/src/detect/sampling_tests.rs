@@ -135,10 +135,13 @@ mod regression_tests {
         };
         // The first sampled point lies outside the image.
         let outside = Homography([1.0, 0.0, -10.0, 0.0, 1.0, 0.0, 0.0, 0.0]);
-        assert_eq!(search.attempt(bin, outside, 21), Ok(None));
+        assert_eq!(search.attempt::<false>(bin, outside, 21), Ok(None));
         assert_eq!(search.stats.retries, 2);
         assert_eq!(search.last_error, Some(crate::core::Error::Version));
-        assert_eq!(search.attempt(bin, outside, 21), Err(Error::RetryBudget));
+        assert_eq!(
+            search.attempt::<false>(bin, outside, 21),
+            Err(Error::RetryBudget)
+        );
         assert_eq!(search.stats.retries, 2);
     }
 
@@ -164,7 +167,7 @@ mod regression_tests {
                 strategy: SamplingStrategy::Center,
                 candidate_hint: None,
             };
-            assert_eq!(search.attempt(bin, h, 21), Err(Error::PixelBudget));
+            assert_eq!(search.attempt::<false>(bin, h, 21), Err(Error::PixelBudget));
             assert_eq!(search.last_error, Some(crate::core::Error::Version));
             assert_eq!(search.stats.retries, 1);
             assert_eq!(budget.used.get(), 1);
@@ -541,7 +544,7 @@ mod header_prefilter_tests {
         let result = if reference {
             search.attempt_reference(bin, h, side)
         } else {
-            search.attempt(bin, h, side)
+            search.attempt::<false>(bin, h, side)
         };
         let error = search.last_error;
         let (payload_len, segment_len) = result
@@ -814,7 +817,7 @@ mod header_reserve_review_tests {
         let result = if reference {
             search.attempt_reference(bin, h, side)
         } else {
-            search.attempt(bin, h, side)
+            search.attempt::<false>(bin, h, side)
         };
         let error = search.last_error;
         let (payload_len, segment_len) = result

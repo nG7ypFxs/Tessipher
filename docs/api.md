@@ -39,6 +39,42 @@ quiet zone. For a crop, use `image.sub_roi(Rect { x, y, width, height })`, or
 start the slice at the crop's top-left pixel and retain the parent stride.
 Corners are relative to the supplied image view.
 
+## Read linear barcodes or automatically select a format
+
+Enable `linear` on the Tessipher dependency. Use `linear::decode` for EAN-13,
+EAN-8 and Codabar, or `auto::decode` to also search for QR Model 2. Automatic
+selection includes Micro QR when `micro-qr-detect` is enabled. Both return the
+format, payload length, and four estimated corners in the input view. Aim the
+center of the image or ROI at the desired symbol. When several symbols decode,
+the nearest center wins. A search limit can return an error even after another
+symbol was decoded if a closer candidate remains unresolved.
+
+Rust automatic decoding uses center sampling for QR. Use
+`auto::decode_with_sampling` with `SamplingStrategy::CenterThenMajority5` to
+retry a failed QR sample using five points per module.
+
+```rust
+use tessipher::{auto, core, Config, Segment};
+
+let config = Config::<640, 480>::default();
+let mut payload = [0; 256];
+let mut segments = [Segment::EMPTY; 16];
+let size = auto::scratch_bytes(&config, image.width(), image.height(), payload.len())?;
+let mut scratch = vec![0; size];
+let mut core_scratch = vec![0; core::SCRATCH_BYTES];
+let found = auto::decode(image, &config, &mut scratch, &mut core_scratch,
+                         &mut payload, &mut segments)?;
+let bytes = &payload[..found.payload_len];
+```
+
+On firmware, reuse caller-owned buffers sized at initialization. Automatic
+mode uses the segments array as temporary QR workspace. The linear-only call
+needs just `linear::scratch_bytes(width, height)?` bytes of scratch and the
+payload buffer. EAN payloads contain all printed digits, including leading
+zeros and the verified check digit. Codabar payloads preserve data characters
+and omit the framing start and stop letters. See the [label examples and
+verification conditions](linear-barcodes.md).
+
 ## Size storage and consume results
 
 | Storage | How to size it |

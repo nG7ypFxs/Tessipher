@@ -33,6 +33,10 @@ required-features = ["detect"]
 name = "sampling_bench"
 required-features = ["detect"]
 
+[[example]]
+name = "symbol_bench"
+required-features = ["detect"]
+
 [features]
 default = ["detect"]
 detect = []

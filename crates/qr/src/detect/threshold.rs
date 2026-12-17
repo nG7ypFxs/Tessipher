@@ -4,12 +4,12 @@ use super::{Error, GrayImage, Point};
 use core::cell::{Cell, RefCell};
 
 /// One counter shared by min/max and every detector pass/helper.
-pub(super) struct PixelBudget {
-    pub(super) limit: usize,
-    pub(super) used: Cell<usize>,
+pub(crate) struct PixelBudget {
+    pub(crate) limit: usize,
+    pub(crate) used: Cell<usize>,
 }
 impl PixelBudget {
-    pub(super) fn new(limit: usize) -> Self {
+    pub(crate) fn new(limit: usize) -> Self {
         Self {
             limit,
             used: Cell::new(0),

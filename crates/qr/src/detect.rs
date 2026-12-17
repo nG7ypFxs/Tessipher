@@ -24,6 +24,8 @@ use crate::core::{Decoded, Segment, MAX_MATRIX_BYTES};
 
 #[cfg(feature = "micro-qr-detect")]
 mod micro;
+#[cfg(feature = "linear")]
+pub(crate) mod nearest;
 mod region;
 mod sampling;
 mod scan;
@@ -33,7 +35,7 @@ mod tracking;
 #[cfg(feature = "micro-qr-detect")]
 pub use micro::{decode_micro, decode_micro_with_sampling, decode_micro_with_stats};
 use region::decode_region;
-use threshold::PixelBudget;
+pub(crate) use threshold::PixelBudget;
 pub use tracking::{TrackHint, Tracker, TrackerState, TrackerStats};
 
 /// Required detector scratch alignment, in bytes (1).

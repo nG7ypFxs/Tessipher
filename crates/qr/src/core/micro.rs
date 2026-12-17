@@ -1,6 +1,6 @@
 //! Opt-in Micro QR matrix decoding.
 
-use super::{rs, Error, Mode, Segment};
+use super::{payload::emit, rs, Error, Mode, Segment};
 
 /// Largest Micro QR side length, in modules (M4, 17 modules).
 pub const MICRO_MAX_SIDE: usize = 17;
@@ -152,12 +152,21 @@ pub fn decode_micro(
     output: &mut [u8],
     segments: &mut [Segment],
 ) -> Result<MicroDecoded, Error> {
+    decode_micro_with_capacity_check::<false>(matrix, scratch, output, segments)
+}
+
+pub(crate) fn decode_micro_with_capacity_check<const VERIFY: bool>(
+    matrix: MicroMatrix<'_>,
+    scratch: &mut [u8],
+    output: &mut [u8],
+    segments: &mut [Segment],
+) -> Result<MicroDecoded, Error> {
     if scratch.len() < MICRO_SCRATCH_BYTES {
         return Err(Error::ScratchTooSmall);
     }
     let mut first = None;
     for transform in 0..8 {
-        match decode_oriented(Oriented { matrix, transform }, scratch, output, segments) {
+        match decode_oriented::<VERIFY>(Oriented { matrix, transform }, scratch, output, segments) {
             Ok(mut decoded) => {
                 // Sampling maps logical coordinates into the input. To orient
                 // the input itself, rotate in the opposite direction first.
@@ -176,7 +185,7 @@ pub fn decode_micro(
     Err(first.unwrap_or(Error::InvalidMatrix))
 }
 
-fn decode_oriented(
+fn decode_oriented<const VERIFY: bool>(
     matrix: Oriented<'_>,
     scratch: &mut [u8],
     output: &mut [u8],
@@ -251,8 +260,11 @@ fn decode_oriented(
         _ => 0,
     };
     let corrected = rs::correct(&mut raw[..total], total - data_bytes, reserve, work)? as u8;
-    let (payload_len, segment_count) =
-        parse_micro(&raw[..data_bytes], data_bits, version, output, segments)?;
+    let data = &raw[..data_bytes];
+    let parsed = parse_micro::<false>(data, data_bits, version, output, segments);
+    let (payload_len, segment_count) = super::verify_capacity::<VERIFY, _>(parsed, || {
+        parse_micro::<true>(data, data_bits, version, &mut [], &mut [])
+    })?;
     Ok(MicroDecoded {
         version,
         ec_level,
@@ -388,16 +400,7 @@ impl Bits<'_> {
     }
 }
 
-fn emit(output: &mut [u8], len: &mut usize, byte: u8) -> Result<(), Error> {
-    if *len >= output.len() {
-        return Err(Error::OutputTooSmall);
-    }
-    output[*len] = byte;
-    *len += 1;
-    Ok(())
-}
-
-fn parse_micro(
+fn parse_micro<const COUNT_ONLY: bool>(
     data: &[u8],
     data_bits: usize,
     version: MicroVersion,
@@ -455,7 +458,7 @@ fn parse_micro(
         if count == 0 {
             break;
         }
-        if segment_count >= segments.len() {
+        if !COUNT_ONLY && segment_count >= segments.len() {
             return Err(Error::SegmentsTooSmall);
         }
         let start = payload_len;
@@ -469,12 +472,16 @@ fn parse_micro(
                         return Err(Error::MalformedPayload);
                     }
                     if digits == 3 {
-                        emit(output, &mut payload_len, b'0' + (value / 100) as u8)?;
+                        emit::<COUNT_ONLY>(output, &mut payload_len, b'0' + (value / 100) as u8)?;
                     }
                     if digits >= 2 {
-                        emit(output, &mut payload_len, b'0' + (value / 10 % 10) as u8)?;
+                        emit::<COUNT_ONLY>(
+                            output,
+                            &mut payload_len,
+                            b'0' + (value / 10 % 10) as u8,
+                        )?;
                     }
-                    emit(output, &mut payload_len, b'0' + (value % 10) as u8)?;
+                    emit::<COUNT_ONLY>(output, &mut payload_len, b'0' + (value % 10) as u8)?;
                     count -= digits;
                 }
             }
@@ -484,8 +491,8 @@ fn parse_micro(
                     if value >= 45 * 45 {
                         return Err(Error::MalformedPayload);
                     }
-                    emit(output, &mut payload_len, ALPHA[value / 45])?;
-                    emit(output, &mut payload_len, ALPHA[value % 45])?;
+                    emit::<COUNT_ONLY>(output, &mut payload_len, ALPHA[value / 45])?;
+                    emit::<COUNT_ONLY>(output, &mut payload_len, ALPHA[value % 45])?;
                     count -= 2;
                 }
                 if count == 1 {
@@ -493,13 +500,13 @@ fn parse_micro(
                     if value >= 45 {
                         return Err(Error::MalformedPayload);
                     }
-                    emit(output, &mut payload_len, ALPHA[value])?;
+                    emit::<COUNT_ONLY>(output, &mut payload_len, ALPHA[value])?;
                 }
             }
             Mode::Byte => {
                 for _ in 0..count {
                     let value = bits.read(8)? as u8;
-                    emit(output, &mut payload_len, value)?;
+                    emit::<COUNT_ONLY>(output, &mut payload_len, value)?;
                 }
             }
             Mode::Kanji => {
@@ -516,18 +523,20 @@ fn parse_micro(
                     {
                         return Err(Error::MalformedPayload);
                     }
-                    emit(output, &mut payload_len, hi)?;
-                    emit(output, &mut payload_len, lo)?;
+                    emit::<COUNT_ONLY>(output, &mut payload_len, hi)?;
+                    emit::<COUNT_ONLY>(output, &mut payload_len, lo)?;
                 }
             }
             _ => return Err(Error::UnsupportedMode),
         }
-        segments[segment_count] = Segment {
-            mode,
-            offset: start,
-            len: payload_len - start,
-            eci: 3,
-        };
+        if !COUNT_ONLY {
+            segments[segment_count] = Segment {
+                mode,
+                offset: start,
+                len: payload_len - start,
+                eci: 3,
+            };
+        }
         segment_count += 1;
         if version == MicroVersion::M1 {
             break;
@@ -573,14 +582,14 @@ mod tests {
         let mut output = [0; 10];
         let mut segments = [Segment::EMPTY; 1];
         assert_eq!(
-            parse_micro(&data, 40, MicroVersion::M2, &mut output, &mut segments),
+            parse_micro::<false>(&data, 40, MicroVersion::M2, &mut output, &mut segments),
             Ok((10, 1))
         );
         assert_eq!(&output, b"7777777777");
         // A final one starts an Alphanumeric segment whose count is missing.
         data[4] |= 1;
         assert_eq!(
-            parse_micro(&data, 40, MicroVersion::M2, &mut output, &mut segments),
+            parse_micro::<false>(&data, 40, MicroVersion::M2, &mut output, &mut segments),
             Err(Error::Truncated)
         );
     }
@@ -591,16 +600,16 @@ mod tests {
         let mut segments = [Segment::EMPTY; 4];
         // M4 Byte indicator 010, count 31, with no byte data.
         assert_eq!(
-            parse_micro(&[0x5f], 8, MicroVersion::M4, &mut output, &mut segments,),
+            parse_micro::<false>(&[0x5f], 8, MicroVersion::M4, &mut output, &mut segments,),
             Err(Error::Truncated)
         );
         // M1 count 1 followed by the illegal four-bit numeric value 15.
         assert_eq!(
-            parse_micro(&[0x3e], 7, MicroVersion::M1, &mut output, &mut segments,),
+            parse_micro::<false>(&[0x3e], 7, MicroVersion::M1, &mut output, &mut segments,),
             Err(Error::MalformedPayload)
         );
         assert_eq!(
-            parse_micro(&[0x3e], 6, MicroVersion::M1, &mut output, &mut segments,),
+            parse_micro::<false>(&[0x3e], 6, MicroVersion::M1, &mut output, &mut segments,),
             Err(Error::Truncated)
         );
     }

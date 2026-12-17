@@ -46,6 +46,113 @@ fn render(version: u8, scale_x: usize, scale_y: usize) -> (Vec<u8>, usize, usize
     (pixels, width, height, output)
 }
 
+#[cfg(feature = "linear")]
+#[test]
+fn automatic_micro_reader_uses_requested_majority_sampling() {
+    use tessipher::{auto, core::SCRATCH_BYTES, SamplingStrategy};
+
+    let (mut pixels, width, height, expected) = render(4, 8, 8);
+    // The quiet zone is two modules. Damage data centers, leaving the finder
+    // and timing arms intact so the sampling policy determines the result.
+    for y in 9..17 {
+        for x in 9..17 {
+            for dy in 3..=4 {
+                for dx in 3..=4 {
+                    pixels[((y + 2) * 8 + dy) * width + (x + 2) * 8 + dx] ^= 255;
+                }
+            }
+        }
+    }
+    let image = GrayImage::new(&pixels, width, height, width).unwrap();
+    let config = Config::<256, 256>::default();
+    let mut out = [0; 64];
+    let mut work = vec![0; auto::scratch_bytes(&config, width, height, out.len()).unwrap()];
+    let mut core = [0; SCRATCH_BYTES];
+    let mut segments = [Segment::EMPTY; 16];
+    assert_eq!(
+        auto::decode(
+            image,
+            &config,
+            &mut work,
+            &mut core,
+            &mut out,
+            &mut segments
+        ),
+        Err(Error::NotFound)
+    );
+    let found = auto::decode_with_sampling(
+        image,
+        &config,
+        SamplingStrategy::CenterThenMajority5,
+        &mut work,
+        &mut core,
+        &mut out,
+        &mut segments,
+    )
+    .unwrap();
+    assert_eq!(found.format, auto::Format::MicroQr);
+    assert_eq!(&out[..found.payload_len], expected);
+}
+
+#[cfg(feature = "linear")]
+#[test]
+fn majority_sampling_recovers_a_damaged_micro_timing_center() {
+    use tessipher::{
+        auto, core::SCRATCH_BYTES, detect::decode_micro_with_sampling, SamplingStrategy,
+    };
+
+    let (mut pixels, width, height, expected) = render(4, 8, 8);
+    // Flip the center of timing module (8, 0), leaving all four side samples intact.
+    for dy in 3..=4 {
+        for dx in 3..=4 {
+            pixels[(2 * 8 + dy) * width + (2 + 8) * 8 + dx] ^= 255;
+        }
+    }
+    let image = GrayImage::new(&pixels, width, height, width).unwrap();
+    let config = Config::<256, 256>::default();
+    let mut output = [0; 64];
+    let mut scratch = vec![0; auto::scratch_bytes(&config, width, height, output.len()).unwrap()];
+    let mut core = [0; SCRATCH_BYTES];
+    let mut segments = [Segment::EMPTY; 16];
+    let strategy = SamplingStrategy::CenterThenMajority5;
+    let dedicated = decode_micro_with_sampling(
+        image,
+        &config,
+        strategy,
+        &mut scratch,
+        &mut core,
+        &mut output,
+        &mut segments,
+        &mut Stats::default(),
+    )
+    .unwrap();
+    assert_eq!(&output[..dedicated.decoded.payload_len], expected);
+    assert_eq!(
+        auto::decode(
+            image,
+            &config,
+            &mut scratch,
+            &mut core,
+            &mut output,
+            &mut segments
+        ),
+        Err(Error::NotFound),
+    );
+    output.fill(0);
+    let found = auto::decode_with_sampling(
+        image,
+        &config,
+        strategy,
+        &mut scratch,
+        &mut core,
+        &mut output,
+        &mut segments,
+    )
+    .unwrap();
+    assert_eq!(found.format, auto::Format::MicroQr);
+    assert_eq!(&output[..found.payload_len], expected);
+}
+
 fn run(pixels: &[u8], width: usize, height: usize) -> (u8, Vec<u8>) {
     let config = Config::<256, 256>::default();
     let image = GrayImage::new(pixels, width, height, width).unwrap();

@@ -186,8 +186,45 @@ struct MicroSearch<'a> {
     last_error: &'a mut Option<crate::core::Error>,
 }
 
+fn sample_module<const MAJORITY: bool, const OPT: bool>(
+    bin: Binary<'_, OPT>,
+    h: Homography,
+    center: Point,
+) -> Result<Option<bool>, Error> {
+    let offsets = [
+        (0.0, 0.0),
+        (-0.25, 0.0),
+        (0.25, 0.0),
+        (0.0, -0.25),
+        (0.0, 0.25),
+    ];
+    let mut votes = 0;
+    for &(dx, dy) in &offsets[..if MAJORITY { 5 } else { 1 }] {
+        let Some(dark) = bin.point(h.at(Point {
+            x: center.x + dx,
+            y: center.y + dy,
+        }))?
+        else {
+            return Ok(None);
+        };
+        votes += usize::from(dark);
+    }
+    Ok(Some(votes >= if MAJORITY { 3 } else { 1 }))
+}
+
 impl MicroSearch<'_> {
     fn finder(&mut self, bin: Binary<'_>, finder: Finder) -> Result<Option<MicroDetection>, Error> {
+        self.finder_with(bin, finder, |search, h, side| {
+            search.attempt::<false, false>(bin, h, side)
+        })
+    }
+
+    fn finder_with<const OPT: bool, T>(
+        &mut self,
+        bin: Binary<'_, OPT>,
+        finder: Finder,
+        mut visit: impl FnMut(&mut Self, Homography, usize) -> Result<Option<T>, Error>,
+    ) -> Result<Option<T>, Error> {
         // A square finder has no orientation marker. Evaluate the same bounded
         // angle set used to validate finder observations, then all four inward
         // quadrant choices. Horizontal and vertical scan pitches retain
@@ -223,7 +260,7 @@ impl MicroSearch<'_> {
                 for side in [11usize, 13, 15, 17] {
                     let origin = finder.p.sub(u.scale(3.5)).sub(v.scale(3.5));
                     let h = Homography([u.x, v.x, origin.x, u.y, v.y, origin.y, 0.0, 0.0]);
-                    if let Some(found) = self.attempt(bin, h, side)? {
+                    if let Some(found) = visit(self, h, side)? {
                         return Ok(Some(found));
                     }
                 }
@@ -232,30 +269,30 @@ impl MicroSearch<'_> {
         Ok(None)
     }
 
-    fn attempt(
+    fn attempt<const OPT: bool, const VERIFY: bool>(
         &mut self,
-        bin: Binary<'_>,
+        bin: Binary<'_, OPT>,
         h: Homography,
         side: usize,
     ) -> Result<Option<MicroDetection>, Error> {
-        if !self.sample::<false>(bin, h, side)? {
+        if !self.sample::<false, OPT>(bin, h, side)? {
             return Ok(None);
         }
-        if let Some(found) = self.decode_sample(bin, h, side)? {
+        if let Some(found) = self.decode_sample::<OPT, VERIFY>(bin, h, side)? {
             return Ok(Some(found));
         }
         if self.strategy == SamplingStrategy::CenterThenMajority5 {
-            if !self.sample::<true>(bin, h, side)? {
+            if !self.sample::<true, OPT>(bin, h, side)? {
                 return Ok(None);
             }
-            return self.decode_sample(bin, h, side);
+            return self.decode_sample::<OPT, VERIFY>(bin, h, side);
         }
         Ok(None)
     }
 
-    fn sample<const MAJORITY: bool>(
+    fn sample<const MAJORITY: bool, const OPT: bool>(
         &mut self,
-        bin: Binary<'_>,
+        bin: Binary<'_, OPT>,
         h: Homography,
         side: usize,
     ) -> Result<bool, Error> {
@@ -266,25 +303,14 @@ impl MicroSearch<'_> {
         self.matrix[..(side * side).div_ceil(8)].fill(0);
         for y in 0..side {
             for x in 0..side {
-                let mut votes = 0;
-                let offsets = [
-                    (0.0, 0.0),
-                    (-0.25, 0.0),
-                    (0.25, 0.0),
-                    (0.0, -0.25),
-                    (0.0, 0.25),
-                ];
-                for &(dx, dy) in &offsets[..if MAJORITY { 5 } else { 1 }] {
-                    let Some(dark) = bin.point(h.at(Point {
-                        x: x as f32 + 0.5 + dx,
-                        y: y as f32 + 0.5 + dy,
-                    }))?
-                    else {
-                        return Ok(false);
-                    };
-                    votes += usize::from(dark);
-                }
-                if votes >= if MAJORITY { 3 } else { 1 } {
+                let center = Point {
+                    x: x as f32 + 0.5,
+                    y: y as f32 + 0.5,
+                };
+                let Some(dark) = sample_module::<MAJORITY, OPT>(bin, h, center)? else {
+                    return Ok(false);
+                };
+                if dark {
                     let bit = y * side + x;
                     self.matrix[bit / 8] |= 0x80 >> (bit % 8);
                 }
@@ -293,14 +319,19 @@ impl MicroSearch<'_> {
         Ok(true)
     }
 
-    fn decode_sample(
+    fn decode_sample<const OPT: bool, const VERIFY: bool>(
         &mut self,
-        bin: Binary<'_>,
+        bin: Binary<'_, OPT>,
         h: Homography,
         side: usize,
     ) -> Result<Option<MicroDetection>, Error> {
         let matrix = MicroMatrix::new(self.matrix, side).map_err(Error::Decode)?;
-        match crate::core::decode_micro(matrix, self.core_scratch, self.output, self.segments) {
+        match crate::core::decode_micro_with_capacity_check::<VERIFY>(
+            matrix,
+            self.core_scratch,
+            self.output,
+            self.segments,
+        ) {
             Ok(decoded) => Ok(Some(MicroDetection {
                 decoded,
                 corners: projection_corners(h, side),
@@ -319,4 +350,76 @@ impl MicroSearch<'_> {
             }
         }
     }
+}
+
+#[cfg(feature = "linear")]
+fn timing_matches<const MAJORITY: bool>(
+    bin: Binary<'_, true>,
+    h: Homography,
+    side: usize,
+) -> Result<bool, Error> {
+    // Transposition exchanges these two arms. Checking four corners therefore
+    // covers all eight rotations/reflections accepted by the core.
+    let n = side as f32;
+    'corner: for (mx, my) in [(false, false), (true, false), (true, true), (false, true)] {
+        for i in 8..side {
+            for (x, y) in [(i, 0usize), (0, i)] {
+                let x = x as f32 + 0.5;
+                let y = y as f32 + 0.5;
+                let center = Point {
+                    x: if mx { n - x } else { x },
+                    y: if my { n - y } else { y },
+                };
+                if sample_module::<MAJORITY, true>(bin, h, center)? != Some(i % 2 == 0) {
+                    continue 'corner;
+                }
+            }
+        }
+        return Ok(true);
+    }
+    Ok(false)
+}
+
+/// Shares the completed finder scan with the Model 2 search. The top and left
+/// timing lines are mandatory in every orientation accepted by the Micro core.
+#[cfg(feature = "linear")]
+pub(super) fn consider_nearest(
+    bin: Binary<'_, true>,
+    finder: Finder,
+    search: &mut super::sampling::SearchContext<'_, true>,
+    selection: &mut crate::auto::Selection<'_>,
+) -> Result<(), Error> {
+    let mut micro = MicroSearch {
+        matrix: search.matrix,
+        core_scratch: search.core_scratch,
+        output: search.output,
+        segments: search.segments,
+        stats: search.stats,
+        max_candidates: search.max_candidates,
+        max_retries: search.max_retries,
+        strategy: search.strategy,
+        last_error: &mut search.last_error,
+    };
+    micro.finder_with(bin, finder, |search, h, side| {
+        let corners = projection_corners(h, side);
+        if !selection.closer(corners) {
+            return Ok(None);
+        }
+        if timing_matches::<false>(bin, h, side)?
+            || (search.strategy == SamplingStrategy::CenterThenMajority5
+                && timing_matches::<true>(bin, h, side)?)
+        {
+            let length = search
+                .attempt::<true, true>(bin, h, side)
+                .map(|found| found.map(|d| d.decoded.payload_len));
+            return selection.record_qr(
+                crate::auto::Format::MicroQr,
+                corners,
+                length,
+                search.output,
+            );
+        }
+        Ok(None)
+    })?;
+    Ok(())
 }

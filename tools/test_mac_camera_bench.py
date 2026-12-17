@@ -22,6 +22,7 @@ def run_fixture(
     width: int = 640,
     height: int = 480,
     fixture: pathlib.Path = ROOT / "fixtures" / "v1.pgm",
+    expect_save_error: bool = False,
 ) -> dict:
     command = [
         str(executable),
@@ -42,8 +43,13 @@ def run_fixture(
         "--output",
         str(output),
     ]
-    subprocess.run(command, cwd=ROOT, check=True, stdout=subprocess.PIPE, text=True)
-    return json.loads(output.read_text())
+    result = subprocess.run(command, cwd=ROOT, check=not expect_save_error, capture_output=True, text=True)
+    if expect_save_error:
+        assert result.returncode != 0
+        assert "tessipher-camera-bench:" in result.stderr
+    else:
+        assert result.stdout == output.read_text() + "\n"
+    return json.loads(result.stdout)
 
 
 def main() -> int:
@@ -64,6 +70,13 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="tessipher-camera-test-") as directory:
         directory_path = pathlib.Path(directory)
         success = run_fixture(executable, "TEST", directory_path / "success.json")
+        # A regular file cannot serve as the parent, even when running as root.
+        unsaved = run_fixture(
+            executable, "TEST", directory_path / "success.json" / "report.json", expect_save_error=True
+        )
+        assert unsaved["completion_reason"] == "frame_cap"
+        assert unsaved["sample_count"] == 2
+        assert all(decoder["expected_payload_matches"] == 2 for decoder in unsaved["decoder"])
         failure = run_fixture(executable, "WRONG", directory_path / "failure.json")
         short_duration = run_fixture(
             executable, "TEST", directory_path / "short-duration.json", duration="0.000001"

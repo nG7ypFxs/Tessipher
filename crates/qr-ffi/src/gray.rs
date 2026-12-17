@@ -419,7 +419,7 @@ pub(super) fn detection_mode(n: u32) -> Result<detect::DetectionMode, i32> {
         _ => Err(12),
     }
 }
-fn sampling(n: u32) -> Result<detect::SamplingStrategy, i32> {
+pub(super) fn sampling(n: u32) -> Result<detect::SamplingStrategy, i32> {
     match n {
         QR_SAMPLING_CENTER => Ok(detect::SamplingStrategy::Center),
         QR_SAMPLING_CENTER_THEN_MAJORITY5 => Ok(detect::SamplingStrategy::CenterThenMajority5),

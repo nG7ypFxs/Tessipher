@@ -2,8 +2,8 @@
 
 ## Supported formats
 
-The opt-in `linear` Cargo feature exposes linear barcode reading to Rust.
-Both readers accept a Gray8 image and locate one symbol without a supplied
+The opt-in `linear` Cargo feature exposes linear barcode reading to Rust and C.
+Both interfaces accept a Gray8 image and locate one symbol without a supplied
 barcode position. A linear-only call recognizes the supported linear formats.
 A separate automatic mode recognizes QR Model 2 and the enabled linear
 formats. It also recognizes Micro QR when `micro-qr-detect` is enabled.

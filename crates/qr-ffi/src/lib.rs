@@ -26,6 +26,12 @@ use core::{
 use tessipher::{core as qcore, detect};
 mod gray;
 mod input;
+#[cfg(feature = "linear")]
+mod symbol;
+#[cfg(feature = "linear")]
+pub use symbol::{
+    qr_auto_scratch_bytes, qr_decode_auto_gray, qr_decode_linear_gray, qr_linear_scratch_bytes,
+};
 
 use gray::detection_mode;
 pub use gray::{

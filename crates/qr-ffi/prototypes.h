@@ -278,3 +278,35 @@ int32_t qr_tracker_decode_gray_cached(
     uint8_t *detector_scratch, size_t detector_scratch_len, uint8_t *core_scratch,
     size_t core_scratch_len, uint8_t *payload, size_t payload_len, qr_segment *segments,
     size_t segment_capacity, qr_result *result, qr_stats *stats, uint8_t *cache, size_t cache_len);
+
+#if QR_HAS_LINEAR
+enum qr_symbol_format {
+    QR_SYMBOL_QR = 1,
+    QR_SYMBOL_MICRO_QR = 2,
+    QR_SYMBOL_EAN13 = 3,
+    QR_SYMBOL_EAN8 = 4,
+    QR_SYMBOL_CODABAR = 5
+};
+
+/* Byte-aligned image workspaces, sized for the supplied image view. Automatic decoding
+ * additionally requires qr_memory's core scratch and segment workspace. Supply the same
+ * configuration and payload capacity to its query and decode. Query outputs are success-only. */
+int32_t qr_linear_scratch_bytes(size_t width, size_t height, size_t *out);
+int32_t qr_auto_scratch_bytes(const qr_config *config, size_t width, size_t height,
+                              size_t payload_capacity, size_t *out);
+
+/* Return one symbol nearest the image center. EAN payload includes the check digit;
+ * Codabar payload excludes the start/stop characters. Raw QR payload uses the existing
+ * QR encoding contract. Corners use coordinates relative to the supplied Gray8 view.
+ * The usual pointer, stride, disjointness, finite-budget and success-only result contracts
+ * apply. A budget error signals that selection could not be completed. */
+int32_t qr_decode_linear_gray(const qr_config *config, size_t max_pixel_reads,
+                              const uint8_t *pixels, size_t pixels_len, size_t width, size_t height,
+                              size_t stride, uint8_t *scratch, size_t scratch_len, uint8_t *payload,
+                              size_t payload_capacity, qr_symbol_result *result);
+int32_t qr_decode_auto_gray(const qr_config *config, size_t max_pixel_reads, const uint8_t *pixels,
+                            size_t pixels_len, size_t width, size_t height, size_t stride,
+                            uint8_t *scratch, size_t scratch_len, uint8_t *core, size_t core_len,
+                            uint8_t *payload, size_t payload_capacity, qr_segment *segments,
+                            size_t segment_capacity, qr_symbol_result *result);
+#endif

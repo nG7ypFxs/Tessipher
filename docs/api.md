@@ -51,7 +51,8 @@ symbol was decoded if a closer candidate remains unresolved.
 
 Rust automatic decoding uses center sampling for QR. Use
 `auto::decode_with_sampling` with `SamplingStrategy::CenterThenMajority5` to
-retry a failed QR sample using five points per module.
+retry a failed QR sample using five points per module. The C automatic reader
+uses this fallback by default, as does the dedicated C QR reader.
 
 ```rust
 use tessipher::{auto, core, Config, Segment};

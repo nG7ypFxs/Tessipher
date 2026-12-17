@@ -241,4 +241,28 @@ abi_struct! {
     /// ROI-relative y of sampled-grid boundary (0,side); zero for matrix decoding.
     corner3_y: f32
 }}
+abi_struct! {
+    /// Successful linear-only or automatic image decoding result.
+    QrSymbolResult => "qr_symbol_result" {
+    /// A qr_symbol_format value.
+    format: u32,
+    /// Number of valid bytes at the start of the payload buffer.
+    payload_len: usize,
+    /// First corner's x coordinate in the supplied image view.
+    corner0_x: f32,
+    /// First corner's y coordinate.
+    corner0_y: f32,
+    /// Second corner's x coordinate.
+    corner1_x: f32,
+    /// Second corner's y coordinate.
+    corner1_y: f32,
+    /// Third corner's x coordinate.
+    corner2_x: f32,
+    /// Third corner's y coordinate.
+    corner2_y: f32,
+    /// Fourth corner's x coordinate.
+    corner3_x: f32,
+    /// Fourth corner's y coordinate.
+    corner3_y: f32
+}}
 }; }

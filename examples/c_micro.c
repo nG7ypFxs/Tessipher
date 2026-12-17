@@ -174,6 +174,23 @@ static void image_tests(const uint8_t *corpus, size_t corpus_len, qr_config *con
     fixture item = find_version(corpus, corpus_len, 4);
     size_t width, height, stride;
     render(&item, &width, &height, &stride, 0);
+#if QR_HAS_LINEAR
+    qr_memory_info memory;
+    qr_symbol_result mixed;
+    size_t auto_bytes;
+    assert(qr_memory(config, &memory) == QR_OK);
+    assert(qr_auto_scratch_bytes(config, width, height, sizeof payload, &auto_bytes) == QR_OK);
+    uint8_t *workspace = malloc(auto_bytes), *core = malloc(memory.core_scratch_bytes);
+    assert(workspace && core);
+    assert(qr_decode_auto_gray(config, 64000000, pixels, (height - 1) * stride + width, width,
+                               height, stride, workspace, auto_bytes, core,
+                               memory.core_scratch_bytes, payload, sizeof payload, segments, 16,
+                               &mixed) == QR_OK);
+    assert(mixed.format == QR_SYMBOL_MICRO_QR && mixed.payload_len == item.expected_len);
+    assert(memcmp(payload, item.expected, item.expected_len) == 0);
+    free(core);
+    free(workspace);
+#endif
     qr_micro_result result;
     qr_stats stats;
     unsigned char saved_result[sizeof result], saved_stats[sizeof stats];

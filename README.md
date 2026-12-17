@@ -1,6 +1,6 @@
 # Tessipher
 
-An allocation-free QR reader for embedded Rust and C, with optional linear barcode reading in Rust. The Rust runtime is
+An allocation-free QR and linear barcode reader for embedded Rust and C. The Rust runtime is
 `no_std` with no external dependencies. Decode sampled module matrices or find
 one symbol in a borrowed Gray8 image, using buffers supplied by your application.
 Requires Rust 1.85 or later.

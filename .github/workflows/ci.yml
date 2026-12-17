@@ -85,6 +85,7 @@ jobs:
       - run: cargo build -p tessipher-ffi --no-default-features --target thumbv7em-none-eabi --release --locked
       - run: cargo build -p tessipher-ffi --no-default-features --features micro-qr --target thumbv7em-none-eabi --release --locked
       - run: cargo build -p tessipher-ffi --no-default-features --features micro-qr-detect --target thumbv7em-none-eabi --release --locked
+      - run: cargo build -p tessipher-ffi --no-default-features --features linear,micro-qr-detect --target thumbv7em-none-eabi --release --locked
       - run: python3 tools/check_symbols.py
       - run: cargo check -p tessipher --target wasm32-unknown-unknown --locked
       - run: cargo check -p tessipher --features micro-qr-detect --target wasm32-unknown-unknown --locked
